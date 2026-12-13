@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  publish-windows:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout source
@@ -29,8 +29,23 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build installers with downloadable WebView2
-        run: npx tauri build
+      - name: Ensure update signing key is configured
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            throw "Configure the TAURI_SIGNING_PRIVATE_KEY GitHub Actions secret before publishing."
+          }
+
+      - name: Build application with downloadable WebView2
+        run: npx tauri build --no-bundle
+
+      - name: Bundle and sign downloadable-WebView2 installers
+        run: npx tauri bundle
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
 
       - name: Stage downloadable-WebView2 installers
         shell: pwsh
@@ -43,10 +58,20 @@ jobs:
           if ($msi.Count -ne 1) { throw "Expected one MSI installer, found $($msi.Count)." }
           if ($exe.Count -ne 1) { throw "Expected one NSIS setup executable, found $($exe.Count)." }
           Copy-Item $msi[0].FullName "release-assets/KronoJ-$env:RELEASE_TAG-windows-x64-webview-download.msi"
-          Copy-Item $exe[0].FullName "release-assets/KronoJ-$env:RELEASE_TAG-windows-x64-webview-download-setup.exe"
+          $updaterExe = "release-assets/KronoJ-$env:RELEASE_TAG-windows-x64-webview-download-setup.exe"
+          Copy-Item $exe[0].FullName $updaterExe
+          $signature = "$($exe[0].FullName).sig"
+          if (-not (Test-Path $signature)) { throw "Missing signed NSIS updater artifact: $signature" }
+          Copy-Item $signature "$updaterExe.sig"
 
-      - name: Build installers with offline WebView2
-        run: npx tauri build --config src-tauri/tauri.offline.conf.json
+      - name: Build application with offline WebView2
+        run: npx tauri build --no-bundle --config src-tauri/tauri.offline.conf.json
+
+      - name: Bundle and sign offline-WebView2 installers
+        run: npx tauri bundle --config src-tauri/tauri.offline.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
 
       - name: Stage offline-WebView2 installers
         shell: pwsh
@@ -60,19 +85,118 @@ jobs:
           Copy-Item $msi[0].FullName "release-assets/KronoJ-$env:RELEASE_TAG-windows-x64-webview-offline.msi"
           Copy-Item $exe[0].FullName "release-assets/KronoJ-$env:RELEASE_TAG-windows-x64-webview-offline-setup.exe"
 
-      # Keep the MSI/NSIS migration limitation in the release notes: after NSIS, MSI can create a second installation.
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: npm
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            wget
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Ensure update signing key is configured
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "Configure the TAURI_SIGNING_PRIVATE_KEY GitHub Actions secret before publishing." >&2
+            exit 1
+          fi
+
+      - name: Build Linux application
+        run: npx tauri build --no-bundle
+
+      - name: Bundle and sign AppImage
+        run: npx tauri bundle --bundles appimage
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+
+      - name: Stage AppImage
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          appimages=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          if [ "${#appimages[@]}" -ne 1 ] || [ ! -f "${appimages[0]}" ]; then
+            echo "Expected exactly one AppImage, found ${#appimages[@]}." >&2
+            exit 1
+          fi
+          mkdir -p release-assets
+          cp "${appimages[0]}" "release-assets/KronoJ-${RELEASE_TAG}-linux-x64.AppImage"
+          signature="${appimages[0]}.sig"
+          if [ ! -f "$signature" ]; then
+            echo "Missing signed AppImage updater artifact: $signature" >&2
+            exit 1
+          fi
+          cp "$signature" "release-assets/KronoJ-${RELEASE_TAG}-linux-x64.AppImage.sig"
+
+      - name: Upload Linux AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    needs:
+      - build-windows
+      - build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-assets'
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create updater manifest
+        run: node scripts/create-updater-manifest.mjs
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: KronoJ ${{ github.ref_name }}
-          body: |
-            Installateurs Windows x64 de KronoJ.
-
-            - `webview-download` : installateur léger ; Internet est requis si WebView2 Runtime n'est pas déjà installé.
-            - `webview-offline` : WebView2 Runtime est inclus ; l'installation peut se faire sans connexion Internet.
-            - **Mise à jour :** utilisez le même format que pour votre installation actuelle. Après une installation NSIS (`-setup.exe`), n'utilisez pas le MSI : il ne détecte pas automatiquement NSIS et peut créer une deuxième installation. NSIS met à jour une installation NSIS et peut migrer une installation MSI.
-            - GitHub fournit également les archives du code source correspondant à ce tag.
+          body_path: release-notes/${{ github.ref_name }}.md
           draft: false
           prerelease: false
           files: release-assets/*

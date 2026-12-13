@@ -1,6 +1,6 @@
 {
   "productName": "KronoJ",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "identifier": "com.jessu.kronoj",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -29,7 +29,9 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
+    "publisher": "jessu",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -48,6 +50,17 @@
         "upgradeCode": "527194e6-1393-55d2-8b35-e58f929f44ad",
         "bannerPath": "icons/installer-wix-banner.bmp",
         "dialogImagePath": "icons/installer-wix-dialog.bmp"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY0RDE3MDUzQzNCMjY0RTYKUldUbVpMTERVM0RSOUM0c3hETlFsNUk0QkpwUVZjcldaNGdsSHBucndkY0d3eWVnWmhNWWJjRHUK",
+      "endpoints": [
+        "https://github.com/GJessurun/KronoJ/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

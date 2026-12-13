@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createReleaseNotes } from './release-notes.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const kind = process.argv[2];
@@ -32,21 +33,37 @@ function gitOutput(args) {
 }
 
 if (!['patch', 'minor', 'major'].includes(kind)) {
-  fail('indiquez le type de version : npm run release -- patch|minor|major.');
+  fail('indiquez le type de version : npm run release patch|minor|major.');
 }
 
-const pendingChanges = gitOutput(['status', '--short']);
+const pendingChanges = gitOutput(['status', '--short', '--untracked-files=all']);
 if (pendingChanges) {
-  console.log('Ces modifications seront incluses dans le commit de release :');
+  console.log('Ces changements seront inclus automatiquement dans la release :');
   console.log(pendingChanges);
 }
+const pendingFiles = pendingChanges
+  .split(/\r?\n/)
+  .filter(Boolean)
+  .map((line) => {
+    const statusCode = line.slice(0, 2).trim();
+    const path = line.slice(3).split(' -> ').at(-1);
+    const status = statusCode === '??' || statusCode.includes('A')
+      ? 'nouveau'
+      : statusCode.includes('D')
+        ? 'supprimé'
+        : statusCode.includes('R')
+          ? 'renommé'
+          : 'modifié';
+    return { status, path };
+  })
+  .filter(({ path }) => Boolean(path));
 
 const branch = gitOutput(['branch', '--show-current']);
 if (!branch) {
   fail('impossible de publier depuis un HEAD détaché.');
 }
 
-const fetch = git(['fetch', '--no-tags', 'origin', branch], { capture: true });
+const fetch = git(['fetch', '--tags', 'origin', branch], { capture: true });
 if (fetch.status !== 0) {
   fail(
     fetch.error?.message ||
@@ -94,6 +111,43 @@ if (remoteIsAncestor.status === 1) {
   fail(
     remoteIsAncestor.stderr?.trim() ||
       'impossible de vérifier l’historique de la branche distante.',
+  );
+}
+
+const previousTagResult = git(
+  ['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*'],
+  { capture: true },
+);
+if (previousTagResult.error) {
+  fail(previousTagResult.error.message);
+}
+if (previousTagResult.status !== 0 && previousTagResult.status !== 128) {
+  fail(previousTagResult.stderr?.trim() || 'impossible de trouver le tag de release précédent.');
+}
+const previousTag =
+  previousTagResult.status === 0 ? previousTagResult.stdout.trim() : null;
+const commitRange = previousTag ? `${previousTag}..HEAD` : 'HEAD';
+const commits = gitOutput([
+  'log',
+  '--no-merges',
+  '--reverse',
+  '--format=%h%x09%s',
+  commitRange,
+])
+  .split(/\r?\n/)
+  .filter(Boolean)
+  .map((line) => {
+    const separator = line.indexOf('\t');
+    return {
+      hash: line.slice(0, separator),
+      subject: line.slice(separator + 1),
+    };
+  });
+if (commits.length === 0 && pendingFiles.length === 0) {
+  fail(
+    previousTag
+      ? `aucun commit depuis ${previousTag} ; ajoutez des commits avant de publier une release.`
+      : 'aucun commit à inclure dans la release.',
   );
 }
 
@@ -161,6 +215,9 @@ tauriConfig.version = version;
 
 const updatedCargo = cargoToml.replace(cargoVersion, `version = "${version}"`);
 const updatedCargoLock = cargoLock.replace(cargoLockVersion, `$1${version}$2`);
+const releaseNotesPath = resolve(root, 'release-notes', `${tag}.md`);
+mkdirSync(resolve(root, 'release-notes'), { recursive: true });
+writeFileSync(releaseNotesPath, createReleaseNotes(version, commits, pendingFiles));
 writeFileSync(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 writeFileSync(lockPath, `${JSON.stringify(lockJson, null, 2)}\n`);
 writeFileSync(tauriPath, `${JSON.stringify(tauriConfig, null, 2)}\n`);

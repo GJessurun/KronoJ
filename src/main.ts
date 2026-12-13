@@ -10,6 +10,8 @@ import {
 } from "@tauri-apps/plugin-notification";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { DateTime } from "luxon";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -36,7 +38,7 @@ import {
   getCalendarDate,
   getCalendarParts,
   getCalendarMonths,
-  isRoshChodesh,
+  isRoshChodeshStart,
   type CalendarType,
 } from "./lib/calendar-date";
 import { computeZmanim } from "./lib/zmanim-service";
@@ -45,6 +47,7 @@ import { saveWidgetPreferences } from "./app/widget-settings";
 
 let state: AppState;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let wasAppBackgrounded = false;
 let notificationPermissionGranted = false;
 let notificationScheduleDay = "";
 let locationMap: L.Map | null = null;
@@ -65,6 +68,8 @@ const settingsSections = [
 ] as const;
 type SettingsSection = (typeof settingsSections)[number];
 let activeSettingsSection: SettingsSection = "horaires";
+let availableUpdate: Update | null = null;
+let updateCheckInProgress = false;
 
 function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -103,13 +108,106 @@ async function setAutostart(enabled: boolean): Promise<void> {
     await persist({ startAtLogin: enabled });
     setSettingsStatus(
       "autostart-status",
-      enabled ? "KronoJ démarrera avec Windows." : "Démarrage automatique désactivé."
+      enabled ? "KronoJ démarrera avec le système." : "Démarrage automatique désactivé."
     );
   } catch (error) {
     console.error("Impossible de modifier le démarrage automatique :", error);
     setSettingsStatus(
       "autostart-status",
       "Impossible de modifier le démarrage automatique. Vérifiez les autorisations du système."
+    );
+    refresh();
+  }
+}
+
+async function installUpdate(update: Update): Promise<void> {
+  setSettingsStatus("update-status", `Téléchargement de la version ${update.version}…`);
+  setUpdateButtonsDisabled(true);
+
+  try {
+    await update.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        setSettingsStatus("update-status", "Téléchargement de la mise à jour…");
+      } else if (event.event === "Finished") {
+        setSettingsStatus("update-status", "Installation de la mise à jour…");
+      }
+    });
+    await relaunch();
+  } catch (error) {
+    console.error("Impossible d’installer la mise à jour :", error);
+    setSettingsStatus(
+      "update-status",
+      "L’installation a échoué. Vérifiez votre connexion puis réessayez."
+    );
+    setUpdateButtonsDisabled(false);
+  }
+}
+
+function setUpdateButtonsDisabled(disabled: boolean): void {
+  const checkButton = document.getElementById("update-check") as HTMLButtonElement | null;
+  const installButton = document.getElementById("update-install") as HTMLButtonElement | null;
+  if (checkButton) checkButton.disabled = disabled;
+  if (installButton) installButton.disabled = disabled;
+}
+
+async function checkForUpdates(automatic = false): Promise<void> {
+  if (!isTauri() || updateCheckInProgress) return;
+
+  updateCheckInProgress = true;
+  setUpdateButtonsDisabled(true);
+  setSettingsStatus("update-status", "Recherche de mises à jour…");
+
+  try {
+    const update = await check();
+    if (!update) {
+      await availableUpdate?.close();
+      availableUpdate = null;
+      const installButton = document.getElementById("update-install") as HTMLButtonElement | null;
+      if (installButton) installButton.hidden = true;
+      setSettingsStatus("update-status", "KronoJ est à jour.");
+      return;
+    }
+
+    await availableUpdate?.close();
+    availableUpdate = update;
+    const installButton = document.getElementById("update-install") as HTMLButtonElement | null;
+    if (installButton) installButton.hidden = false;
+
+    if (automatic && state.updateAutomatically) {
+      await installUpdate(update);
+    } else {
+      setSettingsStatus(
+        "update-status",
+        `La version ${update.version} est disponible.`
+      );
+    }
+  } catch (error) {
+    console.error("Impossible de rechercher les mises à jour :", error);
+    setSettingsStatus(
+      "update-status",
+      "La recherche a échoué. Vérifiez votre connexion et réessayez."
+    );
+  } finally {
+    updateCheckInProgress = false;
+    setUpdateButtonsDisabled(false);
+  }
+}
+
+async function setAutomaticUpdates(enabled: boolean): Promise<void> {
+  try {
+    await persist({ updateAutomatically: enabled });
+    setSettingsStatus(
+      "update-status",
+      enabled
+        ? "La recherche et l’installation se feront au prochain lancement."
+        : "Les mises à jour seront recherchées uniquement à votre demande."
+    );
+    if (enabled) void checkForUpdates(true);
+  } catch (error) {
+    console.error("Impossible d’enregistrer la préférence de mise à jour :", error);
+    setSettingsStatus(
+      "update-status",
+      "Impossible d’enregistrer votre préférence de mise à jour."
     );
     refresh();
   }
@@ -207,11 +305,16 @@ async function refreshNotificationSchedule(force = false): Promise<void> {
   const enabledIds = Object.entries(state.notifications)
     .filter(([, enabled]) => enabled)
     .map(([id]) => id);
+  const roshHodeshEnabled = state.notifications.roshHodesh === true;
+  const hasEnabledAlerts = enabledIds.length > 0 || roshHodeshEnabled;
 
   try {
     notificationPermissionGranted = await isPermissionGranted();
-    if (enabledIds.length > 0 && !notificationPermissionGranted) {
-      await invoke("set_notification_schedule", { schedule: [] });
+    if (hasEnabledAlerts && !notificationPermissionGranted) {
+      await invoke("set_notification_schedule", {
+        schedule: [],
+        roshHodeshEnabled: false,
+      });
       notificationScheduleDay = dayKey;
       setSettingsStatus(
         "notification-status",
@@ -253,7 +356,7 @@ async function refreshNotificationSchedule(force = false): Promise<void> {
       for (let offset = 0; offset <= 1; offset++) {
         const roshDate = now.startOf("day").plus({ days: offset });
         const date = new Date(roshDate.year, roshDate.month - 1, roshDate.day, 12);
-        if (!isRoshChodesh(date)) continue;
+        if (!isRoshChodeshStart(date)) continue;
 
         const priorDayReminder = roshDate
           .minus({ days: 1 })
@@ -304,11 +407,14 @@ async function refreshNotificationSchedule(force = false): Promise<void> {
     }
 
     schedule.sort((a, b) => a.atMillis - b.atMillis);
-    await invoke("set_notification_schedule", { schedule });
+    await invoke("set_notification_schedule", {
+      schedule,
+      roshHodeshEnabled,
+    });
     notificationScheduleDay = dayKey;
     setSettingsStatus(
       "notification-status",
-      enabledIds.length === 0
+      !hasEnabledAlerts
         ? "Choisissez les horaires pour recevoir des alertes."
         : `${schedule.length} alerte${schedule.length > 1 ? "s" : ""} planifiée${schedule.length > 1 ? "s" : ""} sur les deux prochains jours.`
     );
@@ -339,6 +445,9 @@ function setGeoStatus(message: string, statusId: string): void {
 }
 
 function refresh(): void {
+  const mapDialog = document.getElementById("map-dialog") as HTMLDialogElement | null;
+  if (mapDialog?.open) return;
+
   const settingsPanel = document.getElementById("settings-panel") as HTMLDialogElement | null;
   const keepSettings = settingsPanel?.open === true;
   const dateDialog = document.getElementById("date-dialog") as HTMLDialogElement | null;
@@ -363,6 +472,19 @@ function refresh(): void {
   for (const [id, message] of Object.entries(settingsStatusMessages)) {
     setSettingsStatus(id, message);
   }
+}
+
+function returnToTodayAfterBackground(): void {
+  if (!wasAppBackgrounded || !state) return;
+  wasAppBackgrounded = false;
+
+  state.selectedDate = getTodayInTimeZone(state.city.timeZone);
+  ({ year: dateCalendarYear, month: dateCalendarMonth } = getCalendarParts(
+    state.selectedDate,
+    dateCalendarType
+  ));
+  refresh();
+  void updateScheduleIfNewDay();
 }
 
 async function applyLocation(location: AppLocation): Promise<void> {
@@ -442,6 +564,9 @@ async function persist(
   if ("startAtLogin" in partial) {
     state.startAtLogin = prefs.startAtLogin;
   }
+  if ("updateAutomatically" in partial) {
+    state.updateAutomatically = prefs.updateAutomatically;
+  }
   await refreshNotificationSchedule(true);
   refresh();
 }
@@ -499,6 +624,7 @@ function closeLocationMap(): void {
     const onboarding = document.getElementById("onboarding-dialog") as HTMLDialogElement | null;
     onboarding?.showModal();
   }
+  refresh();
 }
 
 async function searchMapPlaces(query: string): Promise<void> {
@@ -728,6 +854,16 @@ function bindEvents(): void {
     void setAutostart((e.target as HTMLInputElement).checked);
   });
 
+  settingsPanel?.querySelector("#update-automatically")?.addEventListener("change", (e) => {
+    void setAutomaticUpdates((e.target as HTMLInputElement).checked);
+  });
+  settingsPanel?.querySelector("#update-check")?.addEventListener("click", () => {
+    void checkForUpdates();
+  });
+  settingsPanel?.querySelector("#update-install")?.addEventListener("click", () => {
+    if (availableUpdate) void installUpdate(availableUpdate);
+  });
+
   document.getElementById("geolocate-btn")?.addEventListener("click", () => geolocate());
   document.getElementById("map-open")?.addEventListener("click", () => {
     void persist({ locationMode: "map" }).then(() => openLocationMap());
@@ -795,6 +931,17 @@ function bindEvents(): void {
 async function init(): Promise<void> {
   const prefs = await loadPreferences();
   state = createInitialState(prefs);
+  window.addEventListener("blur", () => {
+    wasAppBackgrounded = true;
+  });
+  window.addEventListener("focus", returnToTodayAfterBackground);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      wasAppBackgrounded = true;
+    } else {
+      returnToTodayAfterBackground();
+    }
+  });
   if (!isTauri()) {
     await syncWidgetPreferences(
       prefs.location,
@@ -838,6 +985,7 @@ async function init(): Promise<void> {
   await setupWindowSize(prefs.windowSize);
   refresh();
   await refreshNotificationSchedule(true);
+  if (state.updateAutomatically) void checkForUpdates(true);
   if (state.onboardingComplete && state.locationMode === "auto") geolocate();
 
   if (tickTimer) clearInterval(tickTimer);

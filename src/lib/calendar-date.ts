@@ -19,6 +19,12 @@ export function isRoshChodesh(date: Date): boolean {
   );
 }
 
+export function isRoshChodeshStart(date: Date): boolean {
+  const hebrewDate = HDate.make(date);
+  if (hebrewDate.getDay() === 30) return hebrewDate.plus(1).getDay() === 1;
+  return hebrewDate.getDay() === 1 && hebrewDate.plus(-1).getDay() !== 30;
+}
+
 const HEBREW_MONTHS = [
   HDateMonth.NISSAN,
   HDateMonth.IYAR,

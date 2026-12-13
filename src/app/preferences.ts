@@ -24,6 +24,7 @@ export interface AppPreferences {
   onboardingComplete: boolean;
   notifications: Record<string, boolean>;
   startAtLogin: boolean;
+  updateAutomatically: boolean;
   windowSize: WindowSize | null;
 }
 
@@ -36,12 +37,14 @@ const DEFAULTS: AppPreferences = {
   onboardingComplete: false,
   notifications: {},
   startAtLogin: false,
+  updateAutomatically: false,
   windowSize: null,
 };
 
 const STORE_PATH = "kronoj-settings.json";
 
 let storeInstance: Awaited<ReturnType<typeof load>> | null = null;
+let saveQueue: Promise<void> = Promise.resolve();
 
 function normalizeNotifications(
   notifications: Record<string, boolean> | undefined
@@ -134,6 +137,7 @@ export async function loadPreferences(): Promise<AppPreferences> {
       locationMode: legacyMode === "map" ? "map" : "auto",
       notifications: normalizeNotifications(legacy?.notifications),
       startAtLogin: legacy?.startAtLogin ?? DEFAULTS.startAtLogin,
+      updateAutomatically: legacy?.updateAutomatically === true,
       windowSize: parseWindowSize(legacy?.windowSize),
     };
   }
@@ -145,6 +149,7 @@ export async function loadPreferences(): Promise<AppPreferences> {
   const locationMode = await store.get<LocationMode>("locationMode");
   const onboardingComplete = await store.get<boolean>("onboardingComplete");
   const startAtLogin = await store.get<boolean>("startAtLogin");
+  const updateAutomatically = await store.get<boolean>("updateAutomatically");
   const storedLocation = parseStoredLocation(await store.get("location"));
   const windowSize = parseWindowSize(await store.get("windowSize"));
 
@@ -159,11 +164,23 @@ export async function loadPreferences(): Promise<AppPreferences> {
       await store.get<Record<string, boolean>>("notifications")
     ),
     startAtLogin: startAtLogin ?? DEFAULTS.startAtLogin,
+    updateAutomatically: updateAutomatically === true,
     windowSize,
   };
 }
 
 export async function savePreferences(
+  partial: Partial<AppPreferences>
+): Promise<AppPreferences> {
+  const result = saveQueue.then(() => savePreferencesNow(partial));
+  saveQueue = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
+async function savePreferencesNow(
   partial: Partial<AppPreferences>
 ): Promise<AppPreferences> {
   const current = await loadPreferences();
@@ -183,6 +200,7 @@ export async function savePreferences(
       onboardingComplete,
       notifications,
       startAtLogin,
+      updateAutomatically,
       windowSize,
     } = next;
     localStorage.setItem(
@@ -196,6 +214,7 @@ export async function savePreferences(
         onboardingComplete,
         notifications,
         startAtLogin,
+        updateAutomatically,
         windowSize,
       })
     );

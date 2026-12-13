@@ -151,7 +151,9 @@ widgetScope.addEventListener("message", (event) => {
   ) {
     return;
   }
-  void updateInstalledWidgets().catch((error: unknown) => {
-    console.error("Impossible d’actualiser les widgets KronoJ :", error);
-  });
+  event.waitUntil(
+    updateInstalledWidgets().catch((error: unknown) => {
+      console.error("Impossible d’actualiser les widgets KronoJ :", error);
+    })
+  );
 });

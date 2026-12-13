@@ -13,6 +13,7 @@ export interface AppState {
   onboardingComplete: boolean;
   notifications: Record<string, boolean>;
   startAtLogin: boolean;
+  updateAutomatically: boolean;
 }
 
 export function createInitialState(prefs: AppPreferences): AppState {
@@ -26,5 +27,6 @@ export function createInitialState(prefs: AppPreferences): AppState {
     onboardingComplete: prefs.onboardingComplete,
     notifications: prefs.notifications,
     startAtLogin: prefs.startAtLogin,
+    updateAutomatically: prefs.updateAutomatically,
   };
 }

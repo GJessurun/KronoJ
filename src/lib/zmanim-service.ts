@@ -97,11 +97,16 @@ function createCalendar(date: Date, city: AppLocation): ComplexZmanimCalendar {
     city.label,
     city.latitude,
     city.longitude,
-    city.elevation ?? 0,
+    0, // CalJ-compatible calculations do not apply location elevation.
     city.timeZone
   );
   const cal = new ComplexZmanimCalendar(geo);
-  cal.setDate(DateTime.fromObject({ year, month, day, hour: 12 }, { zone: city.timeZone }));
+  cal.setDate(
+    DateTime.fromObject({ year, month, day, hour: 12 }).setZone(
+      city.timeZone,
+      { keepLocalTime: true }
+    )
+  );
   return cal;
 }
 
@@ -188,9 +193,12 @@ function computeZmanimUnrounded(
   const misheyakirPosen = cal.getMisheyakir11Degrees();
   const misheyakirOvadia = offsetMs(alotOvadia, zmaniyotMinutes(shaahGraMs, 6));
   const shaahMaMs =
-    alotPosen?.isValid && rabbenuTamPosen?.isValid
-      ? (rabbenuTamPosen.toMillis() - alotPosen.toMillis()) / 12
-      : null;
+    method === "proportional"
+      ? shaahGraMs
+      : alotPosen?.isValid && rabbenuTamPosen?.isValid
+        ? (rabbenuTamPosen.toMillis() - alotPosen.toMillis()) / 12
+        : null;
+  const alotForShema = method === "proportional" ? alotOvadia : alotPosen;
   const hatzot = midpoint(hanetz, shekia);
   const ovadiaTzeit = offsetMs(shekia, zmaniyotMinutes(shaahGraMs, 13.5));
   const isFriday = date.getDay() === 5;
@@ -226,7 +234,7 @@ function computeZmanimUnrounded(
       time:
         shaahMaMs === null
           ? null
-          : offsetMs(alotPosen, shaot(shaahMaMs, 3)),
+          : offsetMs(alotForShema, shaot(shaahMaMs, 3)),
       rounding: "floor",
     },
     {
@@ -352,6 +360,19 @@ export function getTzeitTime(
     return zmanim.find((z) => z.id === "tzeit")?.time ?? null;
   } catch (error) {
     console.error("Erreur Tzeit :", error);
+    return null;
+  }
+}
+
+export function getShabbatEndTime(
+  date: Date,
+  city: AppLocation
+): DateTime | null {
+  try {
+    const time = createCalendar(date, city).getSunsetOffsetByDegrees(98.5);
+    return time?.isValid ? ceilOrFloorToMinute(time, "ceil") : null;
+  } catch (error) {
+    console.error("Erreur fin de Shabbat :", error);
     return null;
   }
 }

@@ -16,6 +16,7 @@ import {
   computeZmanim,
   getActiveZmanIndex,
   getLiturgyMeta,
+  getShabbatEndTime,
   ZMAN_ORDER,
 } from "../lib/zmanim-service";
 import { ZMAN_LABELS } from "../i18n/zman-labels";
@@ -98,17 +99,14 @@ export function renderApp(
     displayDate.getDay() === 5
       ? {
           candleLighting: zmanim.find((z) => z.id === "candleLighting")?.timeLabel,
-          tzeit: computeZmanim(
-            addDays(displayDate, 1),
-            state.city,
-            state.liturgy,
-            state.useRabbenuTam
-          ).find((z) => z.id === "tzeit")?.timeLabel,
+          end: getShabbatEndTime(addDays(displayDate, 1), state.city)
+            ?.setZone(state.city.timeZone)
+            .toFormat("HH:mm"),
         }
       : null;
   const shabbatTimesHtml =
-    shabbatTimes?.candleLighting && shabbatTimes.tzeit
-      ? `<div class="parasha-shabbat-times"${isHe ? ' dir="rtl"' : ""}><span class="parasha-shabbat-time"><span>${isHe ? "כניסת שבת" : "Début"}</span><strong>${shabbatTimes.candleLighting}</strong></span><span class="parasha-shabbat-time"><span>${isHe ? "צאת שבת" : "Fin"}</span><strong>${shabbatTimes.tzeit}</strong></span></div>`
+    shabbatTimes?.candleLighting && shabbatTimes.end
+      ? `<div class="parasha-shabbat-times"${isHe ? ' dir="rtl"' : ""}><span class="parasha-shabbat-time"><span>${isHe ? "כניסת שבת" : "Début"}</span><strong>${shabbatTimes.candleLighting}</strong></span><span class="parasha-shabbat-time"><span>${isHe ? "צאת שבת" : "Fin"}</span><strong>${shabbatTimes.end}</strong></span></div>`
       : "";
   const nowDt = DateTime.fromJSDate(now);
   const activeIdx = getActiveZmanIndex(
@@ -135,9 +133,14 @@ export function renderApp(
       ) {
         metaText = liturgyMeta;
       } else if (z.id === "sofZmanShma") {
-        metaText = isHe
-          ? "אור מאיר · שעות זמניות (מג״א)"
-          : "Or Méir · heures proportionnelles (M\"A)";
+        metaText =
+          state.liturgy === "sefarade"
+            ? isHe
+              ? "רב עובדיה · 3 שעות גר״א לאחר עלות"
+              : "Rav Ovadia · 3 heures GR\"A après Alot"
+            : isHe
+              ? "אור מאיר · שעות זמניות (מג״א)"
+              : "Or Méir · heures proportionnelles (M\"A)";
       } else if (z.id === "sofZmanShmaGra") {
         metaText = isHe ? 'גר"א · שעות זמניות' : 'GR"A · heures proportionnelles';
       } else if (z.id === "tzeit") {
@@ -237,7 +240,7 @@ export function renderApp(
       <div class="date-wrapper${isShabbatDay ? " date-wrapper--shabbat" : ""}">
         <p class="hebrew-date">${hebrew}</p>
         <p class="hebrew-weekday"><span>Jour hébraïque</span> ${escapeHtml(formatHebrewWeekday(displayDate))}</p>
-        ${isRoshChodeshDay ? `<p class="rosh-hodesh-badge"${isHe ? ' dir="rtl"' : ""}>${isHe ? "ראש חודש" : "ROCH HODECH"}</p>` : ""}
+        ${isRoshChodeshDay ? `<p class="rosh-hodesh-badge" role="status"${isHe ? ' dir="rtl"' : ""}>${isHe ? "ראש חודש" : "ROCH HODECH"}</p>` : ""}
         ${parashaDisplay ? `<div class="parasha-line"><span class="parasha-caption">Paracha de la semaine</span><span class="parasha-name">${escapeHtml(parashaDisplay)}</span>${shabbatTimesHtml}</div>` : ""}
       </div>
       <p class="omer-line" style="${omerDay ? "" : "display:none"}">${omerDay ? formatOmerLine(omerDay) : ""}</p>
@@ -381,9 +384,18 @@ export function renderApp(
           </section>
           <section class="settings-section" id="settings-section-systeme" role="tabpanel" aria-labelledby="settings-tab-systeme" data-settings-section="systeme" ${activeSettingsSection === "systeme" ? "" : "hidden"}>
           <section class="settings-card settings-card--startup">
-            <div class="settings-card-heading"><span class="settings-card-icon">↗</span><div><h2>Démarrage du système</h2><p>Lancer KronoJ automatiquement à l’ouverture de Windows.</p></div></div>
-            <label class="toggle-row startup-toggle"><span class="toggle-copy"><strong>Ouvrir avec Windows</strong><small>Vous pourrez toujours masquer l’application dans la zone de notification.</small></span><input type="checkbox" id="start-at-login" ${state.startAtLogin ? "checked" : ""} ${isTauri ? "" : "disabled"} /><span class="toggle-switch" aria-hidden="true"></span></label>
+            <div class="settings-card-heading"><span class="settings-card-icon">↗</span><div><h2>Démarrage du système</h2><p>Lancer KronoJ automatiquement à l’ouverture de session.</p></div></div>
+            <label class="toggle-row startup-toggle"><span class="toggle-copy"><strong>Lancer au démarrage</strong><small>KronoJ continuera de fonctionner en arrière-plan.</small></span><input type="checkbox" id="start-at-login" ${state.startAtLogin ? "checked" : ""} ${isTauri ? "" : "disabled"} /><span class="toggle-switch" aria-hidden="true"></span></label>
             <p class="settings-status" id="autostart-status">${isTauri ? (state.startAtLogin ? "Lancement automatique activé." : "Lancement automatique désactivé.") : "Disponible dans l’application de bureau."}</p>
+          </section>
+          <section class="settings-card settings-card--updates">
+            <div class="settings-card-heading"><span class="settings-card-icon">↻</span><div><h2>Mises à jour</h2><p>Les versions sont vérifiées depuis les Releases GitHub officielles.</p></div></div>
+            <label class="toggle-row startup-toggle"><span class="toggle-copy"><strong>Installer automatiquement</strong><small>Rechercher et installer au lancement de KronoJ.</small></span><input type="checkbox" id="update-automatically" ${state.updateAutomatically ? "checked" : ""} ${isTauri ? "" : "disabled"} /><span class="toggle-switch" aria-hidden="true"></span></label>
+            <div class="update-actions">
+              <button type="button" class="update-check-button" id="update-check" ${isTauri ? "" : "disabled"}><span aria-hidden="true">↻</span> Rechercher maintenant</button>
+              <button type="button" class="secondary-action update-install-button" id="update-install" hidden>Installer</button>
+            </div>
+            <p class="settings-status" id="update-status" aria-live="polite">${isTauri ? "" : "Disponible dans l’application de bureau installée."}</p>
           </section>
           </section>
         </div>

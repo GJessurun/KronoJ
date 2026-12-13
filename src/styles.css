@@ -107,15 +107,20 @@ body {
 }
 
 .rosh-hodesh-badge {
-  display: inline-block;
-  margin-top: 9px;
-  padding: 4px 10px;
-  border: 1px solid rgba(201, 162, 39, 0.55);
-  border-radius: 999px;
-  color: var(--color-gold);
-  font-size: 0.68rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 190px;
+  margin: 14px auto 0;
+  padding: 9px 20px;
+  border: 1px solid #f0d48a;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f0d48a, #c9a227);
+  box-shadow: 0 4px 18px rgba(201, 162, 39, 0.25);
+  color: #17130b;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
 }
 
 .parasha-line {
@@ -1497,6 +1502,50 @@ body {
 
 .settings-card--startup .settings-status {
   margin-top: 4px;
+}
+
+.settings-card--updates .settings-status {
+  margin-top: 8px;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.update-check-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-gold);
+  font: inherit;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.update-check-button:hover:not(:disabled) {
+  background: rgba(224, 189, 120, 0.08);
+}
+
+.update-check-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.update-check-button:focus-visible,
+.update-install-button:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+.settings-card--updates .update-install-button[hidden] {
+  display: none;
 }
 
 @media (max-width: 390px) {

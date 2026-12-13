@@ -8,6 +8,8 @@
     "core:window:allow-set-size",
     "store:default",
     "notification:default",
-    "autostart:default"
+    "autostart:default",
+    "process:default",
+    "updater:default"
   ]
 }
