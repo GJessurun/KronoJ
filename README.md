@@ -2,6 +2,8 @@
 
 Application desktop pour Windows et Linux pour les zmanim et le calendrier hébraïque. Les calculs astronomiques sont locaux ; la carte et le géocodage utilisent OpenStreetMap.
 
+La [politique de confidentialité](PRIVACY.md) décrit les données de localisation, les préférences, le stockage local et les services tiers utilisés par l'application.
+
 ## Stack
 
 - **Tauri v2** (Rust) — tray système, persistance native
